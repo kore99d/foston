@@ -1,0 +1,62 @@
+package com.oficina.patinetetool.data
+
+import java.util.UUID
+
+/**
+ * Perfil criado PELO USUÁRIO na oficina, a partir do que ele descobriu no
+ * Explorador BLE genérico (ou copiou do app oficial de uma marca). É assim
+ * que o app passa a suportar marcas diferentes: cada marca nova vira um
+ * registro aqui, sem precisar mexer no código do app.
+ *
+ * Os campos *Hex guardam bytes em texto, ex: "55 AA 03 01 19 7F".
+ * Use "{V}" dentro de speedTemplateHex / currentTemplateHex para marcar
+ * onde entra o valor (km/h ou amperagem*10) como um byte em hexadecimal.
+ */
+data class CustomProfileData(
+    val name: String,
+    val serviceUuid: String,
+    val writeCharUuid: String,
+    val notifyCharUuid: String,
+    val maxSpeedKmh: Int,
+    val speedTemplateHex: String,   // ex: "55 AA 02 01 {V}"
+    val lockOnHex: String,          // bytes completos para travar
+    val lockOffHex: String,         // bytes completos para destravar
+    val currentTemplateHex: String, // ex: "55 AA 02 03 {V}"
+    val statusHex: String           // bytes completos para pedir status
+)
+
+fun parseHex(hex: String): ByteArray =
+    hex.trim().split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+        .map { it.removePrefix("0x").toInt(16).toByte() }
+        .toByteArray()
+
+fun bytesToHex(bytes: ByteArray): String =
+    bytes.joinToString(" ") { "%02X".format(it) }
+
+private class CustomCommandSet(private val data: CustomProfileData) : ScooterCommandSet {
+    override fun setSpeedLimit(kmh: Int): ByteArray {
+        val valueHex = "%02X".format(kmh.coerceIn(0, 255))
+        return parseHex(data.speedTemplateHex.replace("{V}", valueHex))
+    }
+
+    override fun setWheelLock(locked: Boolean): ByteArray =
+        parseHex(if (locked) data.lockOnHex else data.lockOffHex)
+
+    override fun setCurrentLimitAmps(amps: Double): ByteArray {
+        val valueHex = "%02X".format((amps * 10).toInt().coerceIn(0, 255))
+        return parseHex(data.currentTemplateHex.replace("{V}", valueHex))
+    }
+
+    override fun requestStatus(): ByteArray = parseHex(data.statusHex)
+}
+
+fun CustomProfileData.toProfile(): ScooterProtocolProfile = ScooterProtocolProfile(
+    modelId = "CUSTOM_$name",
+    displayName = "$name (perfil salvo)",
+    serviceUuid = UUID.fromString(serviceUuid),
+    writeCharUuid = UUID.fromString(writeCharUuid),
+    notifyCharUuid = UUID.fromString(notifyCharUuid),
+    maxSpeedKmhHardware = maxSpeedKmh,
+    commands = CustomCommandSet(this)
+)
